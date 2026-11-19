@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>US TEX20 Usage Log · HCTM</title>
+<meta name="description" content="Usage and audit log for the US TEX20 ultrasound machine, Department of Emergency Medicine, HCTM.">
+<meta name="theme-color" content="#1d5fae">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="US TEX20">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<style>
+  :root{ --blue:#1d5fae; --ink:#14213d; --muted:#64748b; --line:#e2e8f0; }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#fff;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;overflow:hidden}
+  .bar{position:fixed;top:0;left:0;right:0;z-index:5;display:flex;align-items:center;gap:8px;
+    padding:calc(env(safe-area-inset-top) + 6px) 10px 6px;background:#fff;border-bottom:1px solid var(--line)}
+  .bar img{height:26px}
+  .bar b{font-size:14px;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .bar button{border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:13px;font-weight:600;border-radius:8px;padding:7px 10px;display:flex;align-items:center;gap:5px;cursor:pointer}
+  .bar button.pri{background:var(--blue);border-color:var(--blue);color:#fff}
+  .stripe{position:fixed;left:0;right:0;z-index:5;height:3px;background:linear-gradient(90deg,#e1262c 0 25%,#f5c518 25% 50%,#1fa9e1 50% 75%,#1d5fae 75%)}
+  iframe{position:fixed;left:0;right:0;bottom:0;width:100%;border:0;background:#f4f6f9}
+  .splash{position:fixed;inset:0;z-index:10;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;text-align:center;transition:opacity .35s}
+  .splash img{width:min(260px,70vw)}
+  .splash h1{margin:0;font-size:22px}
+  .splash p{margin:0;color:var(--muted);font-size:14px;max-width:340px;line-height:1.5}
+  .spin{width:34px;height:34px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--blue);animation:s 0.9s linear infinite}
+  @keyframes s{to{transform:rotate(360deg)}}
+  .splash .acts{display:none;gap:10px;flex-wrap:wrap;justify-content:center}
+  .splash .acts button,.splash .acts a{border:0;border-radius:10px;padding:12px 18px;font:inherit;font-weight:700;font-size:15px;cursor:pointer;text-decoration:none}
+  .splash .acts .p{background:var(--blue);color:#fff} .splash .acts .g{background:#eef2f7;color:var(--ink)}
+  .hide{opacity:0;pointer-events:none}
+  .ios{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:20;background:var(--ink);color:#fff;border-radius:12px;padding:14px 16px;font-size:14px;line-height:1.45;display:none;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .ios button{float:right;background:none;border:0;color:#fff;font-size:20px;line-height:1;margin:-4px -6px 0 8px;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="bar" id="bar">
+  <img src="hctm-logo.png" alt="HCTM">
+  <b>US TEX20</b>
+  <button id="btnInstall" class="pri" hidden>Install</button>
+  <button id="btnReload" title="Reload">↻</button>
+  <button id="btnOpen" title="Open in browser">Open ↗</button>
+</div>
+<div class="stripe" id="stripe"></div>
+<iframe id="app" title="US TEX20 Usage Log" allow="clipboard-write"></iframe>
+
+<div class="splash" id="splash">
+  <img src="hctm-logo.png" alt="Hospital Canselor Tuanku Muhriz">
+  <h1>US TEX20 Usage Log</h1>
+  <div class="spin" id="spin"></div>
+  <p id="msg">Loading…</p>
+  <div class="acts" id="acts">
+    <button class="p" id="btnRetry">Try again</button>
+    <a class="g" id="lnkOpen" target="_blank" rel="noopener">Open in browser</a>
+  </div>
+</div>
+
+<div class="ios" id="ios"><button id="iosX" aria-label="Close">×</button>
+  <b>Install on iPhone:</b> tap the <b>Share</b> button in Safari, then <b>Add to Home Screen</b>.</div>
+
+<script>
+  /* ===== Web App link (the …/exec URL). Change only this if the link ever changes. ===== */
+  const APP_URL = "https://script.google.com/macros/s/AKfycbx4YdJZJWLVQgrcZ5FJdmp2W2X2oYRjPUF83zKnjV6tkmg--Q9eLGL5f3GAGsd0Ed5m/exec";
+
+  const $ = id => document.getElementById(id);
+  const frame = $("app"), splash = $("splash");
+  $("lnkOpen").href = APP_URL;
+
+  function layout(){
+    const h = $("bar").offsetHeight;
+    $("stripe").style.top = h + "px";
+    frame.style.top = (h + 3) + "px";
+    frame.style.height = (window.innerHeight - h - 3) + "px";
+  }
+  addEventListener("resize", layout); layout();
+
+  let timer;
+  function showProblem(text){
+    $("spin").style.display = "none"; $("msg").textContent = text;
+    $("acts").style.display = "flex"; splash.classList.remove("hide");
+  }
+  function load(){
+    if (!navigator.onLine) { showProblem("No internet connection. Connect to Wi-Fi or mobile data, then try again."); return; }
+    $("spin").style.display = ""; $("msg").textContent = "Loading…"; $("acts").style.display = "none";
+    splash.classList.remove("hide");
+    frame.src = APP_URL + (APP_URL.includes("?") ? "&" : "?") + "t=" + Date.now();
+    clearTimeout(timer);
+    timer = setTimeout(() => showProblem("This is taking longer than usual. Try again, or open the app in your browser."), 20000);
+  }
+  frame.addEventListener("load", () => { if (!frame.src) return; clearTimeout(timer); splash.classList.add("hide"); });
+  $("btnRetry").onclick = load;
+  $("btnReload").onclick = load;
+  $("btnOpen").onclick = () => window.open(APP_URL, "_blank", "noopener");
+  addEventListener("online", () => { if (!splash.classList.contains("hide")) load(); });
+  load();
+
+  // Install button (Android / desktop Chrome & Edge)
+  let deferred = null;
+  addEventListener("beforeinstallprompt", e => { e.preventDefault(); deferred = e; $("btnInstall").hidden = false; layout(); });
+  $("btnInstall").onclick = async () => { if (!deferred) return; deferred.prompt(); await deferred.userChoice; deferred = null; $("btnInstall").hidden = true; layout(); };
+  addEventListener("appinstalled", () => { $("btnInstall").hidden = true; layout(); });
+
+  // iPhone hint (Safari has no install button)
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  try { if (isIOS && !standalone && !localStorage.getItem("ustex20_ios_hint")) $("ios").style.display = "block"; } catch (e) {}
+  $("iosX").onclick = () => { $("ios").style.display = "none"; try { localStorage.setItem("ustex20_ios_hint", "1"); } catch (e) {} };
+
+  if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+</script>
+</body>
+</html>
