@@ -141,7 +141,7 @@
   // ===== Live barcode scanner (camera runs here, because Google blocks the camera inside Apps Script) =====
   const APP_ORIGINS = /(^|\.)googleusercontent\.com$|^script\.google\.com$/;
   const ZX_URL = "https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js";
-  let zxP = null, reader = null, scanning = false;
+  let zxP = null, scanning = false;
   const loadZX = () => zxP || (zxP = new Promise((res, rej) => { if (window.ZXing) return res(window.ZXing);
     const sc = document.createElement("script"); sc.src = ZX_URL; sc.onload = () => res(window.ZXing); sc.onerror = () => { zxP = null; rej(new Error("Barcode reader could not load")); }; document.head.appendChild(sc); }));
   function postAll(win, msg, depth) {
@@ -155,19 +155,42 @@
   frame.addEventListener("load", () => { let k = 0; const t = setInterval(() => { hello(); if (++k > 15) clearInterval(t); }, 1000); });
   function grab(src) { const v = src, w = v.videoWidth || v.naturalWidth, h = v.videoHeight || v.naturalHeight; const k = Math.min(1, 1600 / Math.max(w, h));
     const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.85); }
-  function stopScan() { scanning = false; try { reader && reader.reset(); } catch (e) {} const v = $("scanV"); if (v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; } $("scan").hidden = true; }
+  function stopScan() { scanning = false; stopLoop(); const v = $("scanV"); if (v.srcObject) { try { v.srcObject.getTracks().forEach(t => t.stop()); } catch (e) {} v.srcObject = null; } $("scan").hidden = true; }
   function sendResult(code, image) { stopScan(); toApp({ type: "ustex-scan-result", code: code || "", image: image || "" }); }
+  let loopT = null, stream = null;
+  function stopLoop() { clearTimeout(loopT); loopT = null; if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
   async function openScan() {
     $("scan").hidden = false; $("scanTip").textContent = "Starting camera…"; scanning = true;
     try {
-      const ZX = await loadZX(); const hints = new Map();
-      hints.set(ZX.DecodeHintType.TRY_HARDER, true);
-      hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.CODE_128, ZX.BarcodeFormat.CODE_39, ZX.BarcodeFormat.CODE_93, ZX.BarcodeFormat.CODABAR, ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.ITF, ZX.BarcodeFormat.QR_CODE, ZX.BarcodeFormat.DATA_MATRIX, ZX.BarcodeFormat.PDF_417]);
-      reader = new ZX.BrowserMultiFormatReader(hints, 300);
-      await reader.decodeFromConstraints({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } }, $("scanV"), (res) => {
-        if (res && scanning) { scanning = false; if (navigator.vibrate) navigator.vibrate(80); sendResult(res.getText(), grab($("scanV"))); }
-      });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      const v = $("scanV"); v.srcObject = stream; await v.play().catch(() => {});
       $("scanTip").textContent = "Point the camera at the barcode on the patient label or wristband. It reads automatically.";
+      let det = null;
+      if ("BarcodeDetector" in window) { try { const fm = await BarcodeDetector.getSupportedFormats(); if (fm.length) det = new BarcodeDetector({ formats: fm }); } catch (e) {} }
+      let ZX = null, reader = null, hints = null;
+      if (!det) { ZX = await loadZX(); hints = new Map(); hints.set(ZX.DecodeHintType.TRY_HARDER, true);
+        hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.CODE_128, ZX.BarcodeFormat.CODE_39, ZX.BarcodeFormat.CODE_93, ZX.BarcodeFormat.CODABAR, ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.ITF, ZX.BarcodeFormat.QR_CODE, ZX.BarcodeFormat.DATA_MATRIX, ZX.BarcodeFormat.PDF_417]);
+        reader = new ZX.MultiFormatReader(); reader.setHints(hints); }
+      const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });
+      let n = 0;
+      const tick = async () => {
+        if (!scanning) return;
+        if (v.videoWidth) {
+          // read the middle of the picture (where the box is); every 3rd try read the whole frame
+          const full = (++n % 3 === 0), W = v.videoWidth, H = v.videoHeight;
+          const sx = full ? 0 : W * 0.06, sy = full ? 0 : H * 0.2, sw = full ? W : W * 0.88, sh = full ? H : H * 0.6;
+          const k = Math.min(1, 1000 / sw); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+          g.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+          let code = "";
+          try {
+            if (det) { const r = await det.detect(c); if (r && r.length) code = r[0].rawValue; }
+            else { const lum = new ZX.HTMLCanvasElementLuminanceSource(c); const r = reader.decode(new ZX.BinaryBitmap(new ZX.HybridBinarizer(lum)), hints); code = r && r.getText(); }
+          } catch (e) {}
+          if (code && scanning) { scanning = false; if (navigator.vibrate) navigator.vibrate(80); sendResult(code, grab(v)); return; }
+        }
+        loopT = setTimeout(tick, 120);
+      };
+      tick();
     } catch (e) {
       $("scanTip").textContent = "Camera not available (" + (e && e.name === "NotAllowedError" ? "permission was refused — allow camera access in your phone settings" : (e && e.message || e)) + "). Use “Use a saved photo” instead.";
     }
