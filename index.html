@@ -149,7 +149,9 @@
     if (depth < 3) { let n = 0; try { n = win.frames.length; } catch (e) {} for (let i = 0; i < n; i++) { try { postAll(win.frames[i], msg, depth + 1); } catch (e) {} } }
   }
   const toApp = msg => { if (frame.contentWindow) postAll(frame.contentWindow, msg, 0); };
-  function hello() { toApp({ type: "ustex-hello", camera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) }); }
+  const ME_KEY = "ustex20_me";
+  const readMe = () => { try { return JSON.parse(localStorage.getItem(ME_KEY) || "null"); } catch (e) { return null; } };
+  function hello() { toApp({ type: "ustex-hello", camera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia), user: readMe() }); }
   frame.addEventListener("load", () => { let k = 0; const t = setInterval(() => { hello(); if (++k > 15) clearInterval(t); }, 1000); });
   function grab(src) { const v = src, w = v.videoWidth || v.naturalWidth, h = v.videoHeight || v.naturalHeight; const k = Math.min(1, 1600 / Math.max(w, h));
     const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.85); }
@@ -181,6 +183,9 @@
     if (!APP_ORIGINS.test(host) || !e.data || typeof e.data !== "object") return;
     if (e.data.type === "ustex-scan-open") openScan();
     if (e.data.type === "ustex-ping") hello();
+    if (e.data.type === "ustex-save-user" && e.data.user && e.data.user.nama) { const u = e.data.user, keep = {};
+      ["nama", "jawatan", "noPer", "email"].forEach(k => keep[k] = String(u[k] || "").slice(0, 120)); try { localStorage.setItem(ME_KEY, JSON.stringify(keep)); } catch (err) {} }
+    if (e.data.type === "ustex-forget-user") { try { localStorage.removeItem(ME_KEY); } catch (err) {} }
   });
 
   if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
