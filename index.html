@@ -162,33 +162,41 @@
   async function openScan() {
     $("scan").hidden = false; $("scanTip").textContent = "Starting camera…"; scanning = true;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
       const v = $("scanV"); v.srcObject = stream; await v.play().catch(() => {});
-      $("scanTip").textContent = "Point the camera at the barcode on the patient label or wristband. It reads automatically.";
+      try { const tr = stream.getVideoTracks()[0], cap = tr.getCapabilities ? tr.getCapabilities() : {};
+        if (cap.focusMode && cap.focusMode.indexOf("continuous") >= 0) await tr.applyConstraints({ advanced: [{ focusMode: "continuous" }] }); } catch (e) {}
+      $("scanTip").textContent = "Hold the phone close (about 10 cm) so the small barcode on the patient sticker sits inside the box. It reads automatically.";
       let det = null;
       if ("BarcodeDetector" in window) { try { const fm = await BarcodeDetector.getSupportedFormats(); if (fm.length) det = new BarcodeDetector({ formats: fm }); } catch (e) {} }
       let ZX = null, reader = null, hints = null;
       if (!det) { ZX = await loadZX(); hints = new Map(); hints.set(ZX.DecodeHintType.TRY_HARDER, true);
-        hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.CODE_128, ZX.BarcodeFormat.CODE_39, ZX.BarcodeFormat.CODE_93, ZX.BarcodeFormat.CODABAR, ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.ITF, ZX.BarcodeFormat.QR_CODE, ZX.BarcodeFormat.DATA_MATRIX, ZX.BarcodeFormat.PDF_417]);
+        hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.CODE_128, ZX.BarcodeFormat.CODE_39, ZX.BarcodeFormat.CODE_93, ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.QR_CODE, ZX.BarcodeFormat.DATA_MATRIX, ZX.BarcodeFormat.PDF_417]);
         reader = new ZX.MultiFormatReader(); reader.setHints(hints); }
       const c = document.createElement("canvas"), g = c.getContext("2d", { willReadFrequently: true });
-      let n = 0;
+      let n = 0, last = "", hits = 0;
+      // accept only codes that look like a patient RN / ID (avoids short misreads such as "DDD")
+      const plausible = x => { const t = String(x || "").trim(); return t.length >= 5 && t.length <= 40 && /\d/.test(t) && /^[A-Za-z0-9\-\/ .,:]+$/.test(t); };
       const tick = async () => {
         if (!scanning) return;
         if (v.videoWidth) {
-          // read the middle of the picture (where the box is); every 3rd try read the whole frame
-          const full = (++n % 3 === 0), W = v.videoWidth, H = v.videoHeight;
-          const sx = full ? 0 : W * 0.06, sy = full ? 0 : H * 0.2, sw = full ? W : W * 0.88, sh = full ? H : H * 0.6;
-          const k = Math.min(1, 1000 / sw); c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+          // cycle: the box at full detail -> a 2x zoom on its centre (small HCTM barcodes) -> the whole picture
+          const mode = (++n) % 3, W = v.videoWidth, H = v.videoHeight;
+          const box = [W * 0.06, H * 0.2, W * 0.88, H * 0.6], zoom = [W * 0.25, H * 0.35, W * 0.5, H * 0.3], all = [0, 0, W, H];
+          const [sx, sy, sw, sh] = mode === 0 ? box : mode === 1 ? zoom : all;
+          const k = mode === 1 ? Math.min(2, 1600 / sw) : Math.min(1, 1600 / sw);
+          c.width = Math.round(sw * k); c.height = Math.round(sh * k); g.imageSmoothingEnabled = mode !== 1;
           g.drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
           let code = "";
           try {
-            if (det) { const r = await det.detect(c); if (r && r.length) code = r[0].rawValue; }
+            if (det) { const r = await det.detect(c); const hit = (r || []).find(x => plausible(x.rawValue)); if (hit) code = hit.rawValue; }
             else { const lum = new ZX.HTMLCanvasElementLuminanceSource(c); const r = reader.decode(new ZX.BinaryBitmap(new ZX.HybridBinarizer(lum)), hints); code = r && r.getText(); }
           } catch (e) {}
-          if (code && scanning) { scanning = false; if (navigator.vibrate) navigator.vibrate(80); sendResult(code, grab(v)); return; }
+          if (code && !plausible(code)) code = "";
+          if (code) { hits = code === last ? hits + 1 : 1; last = code; }
+          if (code && hits >= 2 && scanning) { scanning = false; if (navigator.vibrate) navigator.vibrate(80); sendResult(code.trim(), grab(v)); return; }
         }
-        loopT = setTimeout(tick, 120);
+        loopT = setTimeout(tick, 90);
       };
       tick();
     } catch (e) {
@@ -200,6 +208,7 @@
   $("scanFile").onchange = async e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
     const url = URL.createObjectURL(f), img = new Image(); img.src = url; await new Promise(r => { img.onload = r; img.onerror = r; });
     let code = ""; try { const ZX = await loadZX(); const r = await new ZX.BrowserMultiFormatReader().decodeFromImageElement(img); code = r.getText(); } catch (err) {}
+    if (!/\d/.test(code) || code.trim().length < 5) code = "";
     const image = grab(img); URL.revokeObjectURL(url); sendResult(code, image); };
   addEventListener("message", e => {
     let host = ""; try { host = new URL(e.origin).hostname; } catch (err) {}
