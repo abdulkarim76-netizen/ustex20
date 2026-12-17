@@ -36,6 +36,19 @@
   .splash .acts .p{background:var(--blue);color:#fff} .splash .acts .g{background:#eef2f7;color:var(--ink)}
   .hide{opacity:0;pointer-events:none}
   .ios{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:20;background:var(--ink);color:#fff;border-radius:12px;padding:14px 16px;font-size:14px;line-height:1.45;display:none;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+  .scan{position:fixed;inset:0;z-index:30;background:#000;color:#fff}
+  .scan[hidden]{display:none}
+  .scan video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  .scanBox{position:absolute;left:8%;right:8%;top:30%;height:26%;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45);border:3px solid rgba(255,255,255,.9)}
+  .scanBox span{position:absolute;left:6%;right:6%;top:50%;height:2px;background:#ff3b30;box-shadow:0 0 8px #ff3b30;animation:sl 1.6s ease-in-out infinite alternate}
+  @keyframes sl{from{transform:translateY(-38px)}to{transform:translateY(38px)}}
+  .scanTop{position:absolute;left:0;right:0;top:0;display:flex;align-items:center;justify-content:space-between;padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;background:linear-gradient(rgba(0,0,0,.6),transparent);font-size:17px}
+  .scanTop button{background:rgba(255,255,255,.18);border:0;color:#fff;font-size:26px;line-height:1;width:40px;height:40px;border-radius:50%;cursor:pointer}
+  .scanBot{position:absolute;left:0;right:0;bottom:0;padding:16px 16px calc(env(safe-area-inset-bottom) + 18px);background:linear-gradient(transparent,rgba(0,0,0,.75));text-align:center}
+  .scanBot p{margin:0 0 12px;font-size:15px;line-height:1.45}
+  .scanActs{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .scanActs .w,.scanActs .g{border:0;border-radius:12px;padding:13px 16px;font:inherit;font-weight:700;font-size:15px;cursor:pointer}
+  .scanActs .w{background:#fff;color:#14213d} .scanActs .g{background:rgba(255,255,255,.18);color:#fff}
   .ios button{float:right;background:none;border:0;color:#fff;font-size:20px;line-height:1;margin:-4px -6px 0 8px;cursor:pointer}
 </style>
 </head>
@@ -48,7 +61,20 @@
   <button id="btnOpen" title="Open in browser">Open ↗</button>
 </div>
 <div class="stripe" id="stripe"></div>
-<iframe id="app" title="US TEX20 Usage Log" allow="clipboard-write"></iframe>
+<iframe id="app" title="US TEX20 Usage Log" allow="clipboard-write; camera"></iframe>
+
+<div class="scan" id="scan" hidden>
+  <video id="scanV" playsinline muted autoplay></video>
+  <div class="scanBox"><span></span></div>
+  <div class="scanTop"><b>Scan patient label</b><button id="scanX" aria-label="Close">×</button></div>
+  <div class="scanBot">
+    <p id="scanTip">Point the camera at the barcode on the patient label or wristband. It reads automatically.</p>
+    <div class="scanActs">
+      <button id="scanShot" class="w">📷 Take photo of label</button>
+      <label class="g">Use a saved photo<input type="file" accept="image/*" id="scanFile" hidden></label>
+    </div>
+  </div>
+</div>
 
 <div class="splash" id="splash">
   <img src="hctm-logo.png" alt="Hospital Canselor Tuanku Muhriz">
@@ -111,6 +137,51 @@
   const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
   try { if (isIOS && !standalone && !localStorage.getItem("ustex20_ios_hint")) $("ios").style.display = "block"; } catch (e) {}
   $("iosX").onclick = () => { $("ios").style.display = "none"; try { localStorage.setItem("ustex20_ios_hint", "1"); } catch (e) {} };
+
+  // ===== Live barcode scanner (camera runs here, because Google blocks the camera inside Apps Script) =====
+  const APP_ORIGINS = /(^|\.)googleusercontent\.com$|^script\.google\.com$/;
+  const ZX_URL = "https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js";
+  let zxP = null, reader = null, scanning = false;
+  const loadZX = () => zxP || (zxP = new Promise((res, rej) => { if (window.ZXing) return res(window.ZXing);
+    const sc = document.createElement("script"); sc.src = ZX_URL; sc.onload = () => res(window.ZXing); sc.onerror = () => { zxP = null; rej(new Error("Barcode reader could not load")); }; document.head.appendChild(sc); }));
+  function postAll(win, msg, depth) {
+    try { win.postMessage(msg, "*"); } catch (e) {}
+    if (depth < 3) { let n = 0; try { n = win.frames.length; } catch (e) {} for (let i = 0; i < n; i++) { try { postAll(win.frames[i], msg, depth + 1); } catch (e) {} } }
+  }
+  const toApp = msg => { if (frame.contentWindow) postAll(frame.contentWindow, msg, 0); };
+  function hello() { toApp({ type: "ustex-hello", camera: !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) }); }
+  frame.addEventListener("load", () => { let k = 0; const t = setInterval(() => { hello(); if (++k > 15) clearInterval(t); }, 1000); });
+  function grab(src) { const v = src, w = v.videoWidth || v.naturalWidth, h = v.videoHeight || v.naturalHeight; const k = Math.min(1, 1600 / Math.max(w, h));
+    const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext("2d").drawImage(v, 0, 0, c.width, c.height); return c.toDataURL("image/jpeg", 0.85); }
+  function stopScan() { scanning = false; try { reader && reader.reset(); } catch (e) {} const v = $("scanV"); if (v.srcObject) { v.srcObject.getTracks().forEach(t => t.stop()); v.srcObject = null; } $("scan").hidden = true; }
+  function sendResult(code, image) { stopScan(); toApp({ type: "ustex-scan-result", code: code || "", image: image || "" }); }
+  async function openScan() {
+    $("scan").hidden = false; $("scanTip").textContent = "Starting camera…"; scanning = true;
+    try {
+      const ZX = await loadZX(); const hints = new Map();
+      hints.set(ZX.DecodeHintType.TRY_HARDER, true);
+      hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.CODE_128, ZX.BarcodeFormat.CODE_39, ZX.BarcodeFormat.CODE_93, ZX.BarcodeFormat.CODABAR, ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.ITF, ZX.BarcodeFormat.QR_CODE, ZX.BarcodeFormat.DATA_MATRIX, ZX.BarcodeFormat.PDF_417]);
+      reader = new ZX.BrowserMultiFormatReader(hints, 300);
+      await reader.decodeFromConstraints({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } }, $("scanV"), (res) => {
+        if (res && scanning) { scanning = false; if (navigator.vibrate) navigator.vibrate(80); sendResult(res.getText(), grab($("scanV"))); }
+      });
+      $("scanTip").textContent = "Point the camera at the barcode on the patient label or wristband. It reads automatically.";
+    } catch (e) {
+      $("scanTip").textContent = "Camera not available (" + (e && e.name === "NotAllowedError" ? "permission was refused — allow camera access in your phone settings" : (e && e.message || e)) + "). Use “Use a saved photo” instead.";
+    }
+  }
+  $("scanX").onclick = stopScan;
+  $("scanShot").onclick = () => { const v = $("scanV"); if (v.videoWidth) sendResult("", grab(v)); };
+  $("scanFile").onchange = async e => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
+    const url = URL.createObjectURL(f), img = new Image(); img.src = url; await new Promise(r => { img.onload = r; img.onerror = r; });
+    let code = ""; try { const ZX = await loadZX(); const r = await new ZX.BrowserMultiFormatReader().decodeFromImageElement(img); code = r.getText(); } catch (err) {}
+    const image = grab(img); URL.revokeObjectURL(url); sendResult(code, image); };
+  addEventListener("message", e => {
+    let host = ""; try { host = new URL(e.origin).hostname; } catch (err) {}
+    if (!APP_ORIGINS.test(host) || !e.data || typeof e.data !== "object") return;
+    if (e.data.type === "ustex-scan-open") openScan();
+    if (e.data.type === "ustex-ping") hello();
+  });
 
   if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
 </script>
